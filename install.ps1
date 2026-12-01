@@ -4,6 +4,7 @@
 #   .\install.ps1 -Editor Cursor
 #   .\install.ps1 -Editor VSCode
 #   .\install.ps1 -Editor Cursor,VSCode
+#   .\install.ps1 -Editor Cursor -WslDistro Ubuntu
 # =============================================================================
 
 param(
@@ -12,6 +13,11 @@ param(
 
     [string]$WindowsUser = $env:USERNAME,
     [string]$Theme       = "Tokyo Night Light",
+
+    [string]$WslDistro      = "",
+    [string]$WslNodePath    = "",
+    [string]$WslClaudePath  = "",
+    [string]$SpeechLanguage = "",
 
     # Color overrides — leave empty ("") to use theme defaults
     [string]$ColorEditor       = "#e8e3d8",  # background where you write code
@@ -53,6 +59,12 @@ function Find-EditorCLI($name) {
         if (Test-Path $path) { return $path }
     }
     return $null
+}
+
+function Find-WslCommand($distro, $name) {
+    if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { return $null }
+    $out = wsl.exe -d $distro -- bash -lic "command -v $name" 2>$null
+    return $out | Where-Object { $_ -match '^/' } | Select-Object -Last 1
 }
 
 # =============================================================================
@@ -107,6 +119,33 @@ $inner
 "@
 }
 
+$terminalProfile = "PowerShell"
+$claudeBlock = ""
+if ($WslDistro) {
+    $terminalProfile = "$WslDistro (WSL)"
+}
+if ($WslDistro -and $installCursor) {
+    if (-not $WslNodePath)   { $WslNodePath   = Find-WslCommand $WslDistro "node" }
+    if (-not $WslClaudePath) { $WslClaudePath = Find-WslCommand $WslDistro "claude" }
+
+    $claudeEntries = @(
+        "    `"claudeCodeChat.wsl.enabled`": true",
+        "    `"claudeCodeChat.wsl.distro`": `"$WslDistro`""
+    )
+    if ($WslNodePath) { $claudeEntries += "    `"claudeCodeChat.wsl.nodePath`": `"$WslNodePath`"" }
+    else { Warn "node not found in '$WslDistro' - pass -WslNodePath to set claudeCodeChat.wsl.nodePath" }
+    if ($WslClaudePath) { $claudeEntries += "    `"claudeCodeChat.wsl.claudePath`": `"$WslClaudePath`"" }
+    else { Warn "claude not found in '$WslDistro' - pass -WslClaudePath to set claudeCodeChat.wsl.claudePath" }
+    $claudeEntries += "    `"claudeCode.environmentVariables`": []"
+    $claudeEntries += "    `"claudeCode.preferredLocation`": `"sidebar`""
+    $claudeBlock = ",`n" + ($claudeEntries -join ",`n")
+}
+
+$speechBlock = ""
+if ($SpeechLanguage) {
+    $speechBlock = ",`n    `"accessibility.voice.speechLanguage`": `"$SpeechLanguage`""
+}
+
 # =============================================================================
 # Settings
 # =============================================================================
@@ -117,8 +156,9 @@ $vscodeSettingsPath = "C:\Users\$WindowsUser\AppData\Roaming\Code\User\settings.
 $cursorSettings = @"
 {
     "window.commandCenter": 1,
+    "files.associations": { "*.hcl": "terraform" },
     "redhat.telemetry.enabled": false,
-    "terminal.integrated.defaultProfile.windows": "PowerShell",
+    "terminal.integrated.defaultProfile.windows": "$terminalProfile",
     "terminal.integrated.defaultProfile.linux": "bash",
     "git.suggestSmartCommit": false,
     "git.replaceTagsWhenPull": true,
@@ -137,7 +177,7 @@ $cursorSettings = @"
     "terminal.integrated.gpuAcceleration": "on",
     "terminal.integrated.shellIntegration.enabled": true,
     "remote.autoForwardPortsSource": "hybrid",
-    "workbench.colorTheme": "$Theme"$colorBlock
+    "workbench.colorTheme": "$Theme"$colorBlock$claudeBlock
 }
 "@
 
@@ -145,6 +185,7 @@ $vscodeSettings = @"
 {
     "editor.minimap.enabled": false,
     "window.customTitleBarVisibility": "windowed",
+    "docker.extension.dockerEngineAvailabilityPrompt": false,
     "json.format.keepLines": true,
     "[yaml]": {
         "editor.defaultFormatter": "redhat.vscode-yaml",
@@ -152,9 +193,10 @@ $vscodeSettings = @"
     },
     "yaml.format.singleQuote": false,
     "yaml.format.proseWrap": "preserve",
+    "files.associations": { "*.hcl": "terraform" },
     "git.suggestSmartCommit": false,
     "git.replaceTagsWhenPull": true,
-    "terminal.integrated.defaultProfile.windows": "PowerShell",
+    "terminal.integrated.defaultProfile.windows": "$terminalProfile",
     "terminal.integrated.defaultProfile.linux": "bash",
     "terminal.integrated.scrollback": 100000,
     "terminal.integrated.gpuAcceleration": "on",
@@ -164,7 +206,7 @@ $vscodeSettings = @"
     "editor.fontLigatures": true,
     "editor.lineHeight": 1.4,
     "remote.autoForwardPortsSource": "hybrid",
-    "workbench.colorTheme": "$Theme"$colorBlock
+    "workbench.colorTheme": "$Theme"$colorBlock$speechBlock
 }
 "@
 
@@ -207,6 +249,7 @@ $cursorExtensions = @(
     # Theme
     "enkia.tokyo-night"
 )
+if ($WslDistro) { $cursorExtensions += "anthropic.claude-code" }
 
 $vscodeExtensions = @(
     # Remote
@@ -290,3 +333,6 @@ if ($installVSCode) {
 
 Write-Host ""
 Write-Host "Done! Restart your editors to apply all changes." -ForegroundColor Green
+if ($WslDistro) {
+    Write-Host "Note: WSL profile '$WslDistro (WSL)' requires that distro to be installed first." -ForegroundColor DarkGray
+}
